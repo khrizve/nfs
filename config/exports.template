@@ -1,0 +1,29 @@
+# ==============================================================================
+# /etc/exports Template and Reference Configuration
+# ==============================================================================
+# Format:
+#   <directory_to_share>  <client_IP_or_subnet>(<options>) [<client2>(<options>)...]
+#
+# Common Option Explanations:
+#   ro              : Read-only access. Clients cannot write or modify files.
+#   rw              : Read-write access. Clients can create, edit, and delete files.
+#   sync            : Server confirms write requests only after changes are committed
+#                     to disk (safe from data loss upon crash, POSIX compliant).
+#   async           : Server acknowledges writes before saving to disk (faster, risk of corruption).
+#   no_subtree_check: Disables subtree checking. Prevents issues when files in a sub-tree
+#                     are renamed; significantly improves speed and reliability.
+#   root_squash     : Maps requests from UID/GID 0 (root) to the anonymous user (nobody/nogroup).
+#                     Vital security feature preventing remote root exploits.
+#   no_root_squash  : Disables root squashing (remote root has local root privileges). Use with caution!
+#   all_squash      : Maps all client user IDs to the anonymous user.
+#   anonuid, anongid: Specifies explicit UID and GID for anonymous users.
+# ==============================================================================
+
+# 1. Public Share (Read-Only to the entire local subnet)
+/srv/nfs/public     192.168.1.0/24(ro,sync,no_subtree_check) 127.0.0.1(ro,sync,no_subtree_check)
+
+# 2. General Project Share (Read-Write with Root Squashing for security)
+/srv/nfs/general    192.168.1.0/24(rw,sync,no_subtree_check,root_squash) 127.0.0.1(rw,sync,no_subtree_check,root_squash)
+
+# 3. Restricted/Secure Admin Share (Limited to specific trusted IP or Subnet)
+/srv/nfs/secure     192.168.1.50(rw,sync,no_subtree_check,no_root_squash) 127.0.0.1(rw,sync,no_subtree_check,root_squash)

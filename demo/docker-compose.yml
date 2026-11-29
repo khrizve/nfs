@@ -1,0 +1,60 @@
+# ==============================================================================
+# Docker Compose: Multi-Node NFS Lab Simulation
+# Simulates:
+#   1. nfs-server (172.28.0.10) - Exports /srv/nfs/public and /srv/nfs/general
+#   2. nfs-client-1 (172.28.0.20) - Mounts shares, tests read/write
+#   3. nfs-client-2 (172.28.0.30) - Simulates a second concurrent client
+# ==============================================================================
+
+services:
+  nfs-server:
+    image: erichough/nfs-server:latest
+    container_name: nfs_server_node
+    restart: unless-stopped
+    privileged: true
+    environment:
+      NFS_EXPORT_0: "/srv/nfs/public *(ro,sync,no_subtree_check,no_root_squash,fsid=0)"
+      NFS_EXPORT_1: "/srv/nfs/general *(rw,sync,no_subtree_check,no_root_squash)"
+    volumes:
+      - ./server_data/public:/srv/nfs/public
+      - ./server_data/general:/srv/nfs/general
+    networks:
+      nfs_lab_net:
+        ipv4_address: 172.28.0.10
+
+  nfs-client-1:
+    image: debian:trixie-slim
+    container_name: nfs_client_node_1
+    restart: unless-stopped
+    privileged: true
+    depends_on:
+      - nfs-server
+    command: >
+      bash -c "apt-get update -qq && apt-get install -y -qq nfs-common procps &&
+               mkdir -p /mnt/nfs/public /mnt/nfs/general &&
+               sleep infinity"
+    networks:
+      nfs_lab_net:
+        ipv4_address: 172.28.0.20
+
+  nfs-client-2:
+    image: debian:trixie-slim
+    container_name: nfs_client_node_2
+    restart: unless-stopped
+    privileged: true
+    depends_on:
+      - nfs-server
+    command: >
+      bash -c "apt-get update -qq && apt-get install -y -qq nfs-common procps &&
+               mkdir -p /mnt/nfs/general &&
+               sleep infinity"
+    networks:
+      nfs_lab_net:
+        ipv4_address: 172.28.0.30
+
+networks:
+  nfs_lab_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
