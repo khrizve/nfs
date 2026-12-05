@@ -2218,6 +2218,16 @@
       closeContextMenu();
     });
 
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.getElementById('new-dropdown').classList.remove('open');
+        closeContextMenu();
+        closeEditorModal();
+        closePromptModal();
+        closeConfirmModal();
+      }
+    });
+
     // Uploads (Button & Drag-and-Drop)
     function triggerFileUpload() {
       document.getElementById('new-dropdown').classList.remove('open');
