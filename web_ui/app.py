@@ -4,11 +4,14 @@ NFS Management & Monitoring Web UI
 Operating Systems Lab Project
 """
 
+import mimetypes
 import os
+import shutil
+import stat as stat_mod
 import subprocess
 import time
 from pathlib import Path
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, send_file
 
 app = Flask(__name__)
 
@@ -112,6 +115,23 @@ def api_status():
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S")
     })
 
+def build_item_metadata(entry_path: Path, st) -> dict:
+    """Builds standardized file/folder metadata for the Drive UI."""
+    is_dir = stat_mod.S_ISDIR(st.st_mode)
+    ext = "" if is_dir else entry_path.suffix.lstrip(".").lower()
+    mime_type, _ = mimetypes.guess_type(entry_path.name)
+    return {
+        "name": entry_path.name,
+        "path": str(entry_path.resolve()),
+        "is_dir": is_dir,
+        "size": st.st_size,
+        "ext": ext,
+        "mime": mime_type or ("inode/directory" if is_dir else "application/octet-stream"),
+        "permissions": stat_mod.filemode(st.st_mode),
+        "mtime_ts": st.st_mtime,
+        "modified": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(st.st_mtime))
+    }
+
 @app.route("/api/files")
 def api_files():
     """Lists files inside an allowed directory."""
@@ -127,14 +147,11 @@ def api_files():
     try:
         items = []
         for entry in os.scandir(target):
-            stat = entry.stat()
-            items.append({
-                "name": entry.name,
-                "path": str(Path(entry.path).resolve()),
-                "is_dir": entry.is_dir(),
-                "size": stat.st_size,
-                "modified": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stat.st_mtime))
-            })
+            try:
+                st = entry.stat()
+                items.append(build_item_metadata(Path(entry.path), st))
+            except OSError:
+                continue
         items.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
         return jsonify({
             "success": True,
@@ -143,6 +160,64 @@ def api_files():
         })
     except PermissionError:
         return jsonify({"success": False, "error": "Permission denied reading directory"}), 403
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+@app.route("/api/files/info")
+def api_file_info():
+    """Returns detailed metadata for a single file or folder."""
+    path_str = request.args.get("path", "")
+    target = Path(path_str)
+
+    if not is_safe_path(target) or not target.exists():
+        return jsonify({"success": False, "error": "Invalid or inaccessible path"}), 404
+
+    try:
+        st = target.stat()
+        info = build_item_metadata(target, st)
+        if target.is_dir():
+            try:
+                info["item_count"] = sum(1 for _ in os.scandir(target))
+            except OSError:
+                info["item_count"] = None
+        return jsonify({"success": True, "info": info})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+@app.route("/api/files/search")
+def api_search_files():
+    """Searches files and folders recursively inside an allowed root directory."""
+    query = request.args.get("q", "").strip().lower()
+    root_str = request.args.get("root", "/srv/nfs")
+    root = Path(root_str)
+
+    if not query:
+        return jsonify({"success": True, "items": []})
+
+    if not is_safe_path(root) or not root.exists():
+        return jsonify({"success": False, "error": "Invalid search root"}), 400
+
+    matches = []
+    try:
+        for dirpath, dirnames, filenames in os.walk(root):
+            for dname in dirnames:
+                if query in dname.lower():
+                    p = Path(dirpath) / dname
+                    try:
+                        matches.append(build_item_metadata(p, p.stat()))
+                    except OSError:
+                        pass
+            for fname in filenames:
+                if query in fname.lower():
+                    p = Path(dirpath) / fname
+                    try:
+                        matches.append(build_item_metadata(p, p.stat()))
+                    except OSError:
+                        pass
+            if len(matches) >= 100:
+                break
+        matches.sort(key=lambda x: (not x["is_dir"], x["name"].lower()))
+        return jsonify({"success": True, "items": matches[:100]})
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
@@ -164,6 +239,22 @@ def api_read_file():
         })
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
+
+@app.route("/api/files/download")
+def api_download_file():
+    """Downloads or previews a file inside an allowed directory."""
+    path_str = request.args.get("path", "")
+    preview = request.args.get("preview", "0") == "1"
+    target = Path(path_str)
+
+    if not is_safe_path(target) or not target.is_file():
+        return jsonify({"success": False, "error": "Invalid or inaccessible file"}), 404
+
+    return send_file(
+        target.resolve(),
+        as_attachment=not preview,
+        download_name=target.name
+    )
 
 @app.route("/api/files/write", methods=["POST"])
 def api_write_file():
@@ -189,9 +280,107 @@ def api_write_file():
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
 
+@app.route("/api/files/mkdir", methods=["POST"])
+def api_mkdir():
+    """Creates a new folder inside an allowed directory."""
+    data = request.json or {}
+    parent_str = data.get("parent", "")
+    name = os.path.basename(data.get("name", "").strip())
+
+    if not name or name in (".", ".."):
+        return jsonify({"success": False, "error": "Invalid folder name"}), 400
+
+    target = Path(parent_str) / name if parent_str else Path(data.get("path", ""))
+    if not is_safe_path(target):
+        return jsonify({"success": False, "error": "Access denied: Target path outside allowed directories"}), 403
+
+    try:
+        target.mkdir(parents=True, exist_ok=False)
+        return jsonify({"success": True, "message": f"Created folder '{target.name}'"})
+    except FileExistsError:
+        return jsonify({"success": False, "error": f"Folder '{target.name}' already exists"}), 409
+    except PermissionError:
+        code, _, err = run_cmd(["mkdir", "-p", str(target)], as_sudo=True)
+        if code == 0:
+            return jsonify({"success": True, "message": f"Created folder '{target.name}' via sudo."})
+        return jsonify({"success": False, "error": f"Permission denied: {err}"}), 403
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+@app.route("/api/files/rename", methods=["POST"])
+def api_rename():
+    """Renames or moves a file or folder inside allowed directories."""
+    data = request.json or {}
+    old_path = Path(data.get("old_path", ""))
+    new_name = os.path.basename(data.get("new_name", "").strip())
+
+    if not new_name or new_name in (".", ".."):
+        return jsonify({"success": False, "error": "Invalid new name"}), 400
+
+    new_path = old_path.parent / new_name
+
+    if not is_safe_path(old_path) or not is_safe_path(new_path):
+        return jsonify({"success": False, "error": "Access denied: Path outside allowed directories"}), 403
+
+    if not old_path.exists():
+        return jsonify({"success": False, "error": "Source item does not exist"}), 404
+
+    if new_path.exists():
+        return jsonify({"success": False, "error": f"'{new_name}' already exists"}), 409
+
+    try:
+        old_path.rename(new_path)
+        return jsonify({"success": True, "message": f"Renamed to '{new_name}'"})
+    except PermissionError:
+        code, _, err = run_cmd(["mv", str(old_path), str(new_path)], as_sudo=True)
+        if code == 0:
+            return jsonify({"success": True, "message": f"Renamed to '{new_name}' via sudo."})
+        return jsonify({"success": False, "error": f"Permission denied: {err}"}), 403
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)}), 500
+
+@app.route("/api/files/upload", methods=["POST"])
+def api_upload():
+    """Uploads one or more files into an allowed directory."""
+    target_dir_str = request.form.get("target_dir", "/srv/nfs/general")
+    target_dir = Path(target_dir_str)
+
+    if not is_safe_path(target_dir) or not target_dir.is_dir():
+        return jsonify({"success": False, "error": "Access denied or invalid target directory"}), 403
+
+    files = request.files.getlist("files")
+    if not files:
+        return jsonify({"success": False, "error": "No files provided"}), 400
+
+    saved = []
+    errors = []
+    for f in files:
+        filename = os.path.basename(f.filename or "").strip()
+        if not filename or filename in (".", ".."):
+            continue
+        dest = target_dir / filename
+        if not is_safe_path(dest):
+            errors.append(f"{filename}: invalid path")
+            continue
+        try:
+            f.save(str(dest))
+            saved.append(filename)
+        except Exception as e:
+            errors.append(f"{filename}: {e}")
+
+    if not saved and errors:
+        return jsonify({"success": False, "error": "; ".join(errors)}), 500
+
+    return jsonify({
+        "success": True,
+        "message": f"Uploaded {len(saved)} file(s)",
+        "saved": saved,
+        "errors": errors
+    })
+
 @app.route("/api/files/delete", methods=["POST"])
 def api_delete_file():
-    """Deletes a file or empty directory."""
+    """Deletes a file or directory."""
     data = request.json or {}
     path_str = data.get("path", "")
     target = Path(path_str)
@@ -204,7 +393,7 @@ def api_delete_file():
 
     try:
         if target.is_dir():
-            target.rmdir()
+            shutil.rmtree(target)
         else:
             target.unlink()
         return jsonify({"success": True, "message": f"Deleted {target.name}"})
