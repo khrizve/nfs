@@ -50,7 +50,15 @@ done
 
 # 2. Cleanup /etc/fstab if entries exist
 if grep -q "nfs" /etc/fstab 2>/dev/null; then
-    echo -e "${YELLOW}[WARNING]${NC} NFS entries found in /etc/fstab."
+    echo -e "${YELLOW}[WARNING]${NC} NFS entries found in /etc/fsta/home/mdsuzon/Documents/DIU/OS/lab/os_nfs/scripts/cleanup.sh
+
+/home/mdsuzon/Documents/DIU/OS/lab/os_nfs/scripts/nfs_manager.sh
+
+/home/mdsuzon/Documents/DIU/OS/lab/os_nfs/scripts/setup_client.sh
+
+/home/mdsuzon/Documents/DIU/OS/lab/os_nfs/scripts/setup_server.sh
+
+/home/mdsuzon/Documents/DIU/OS/lab/os_nfs/scripts/test_suite.shb."
     read -p "Would you like to remove NFS entries from /etc/fstab? (y/N): " -r answer
     if [[ "$answer" =~ ^[Yy]$ ]]; then
         sed -i.bak '/\tnfs\t/d; / nfs /d' /etc/fstab
