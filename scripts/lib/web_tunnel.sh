@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# nfshare - web.sh : HTTP share server + free Cloudflare quick tunnel
+# web_tunnel.sh : HTTP share server + free Cloudflare quick tunnel
 # ==============================================================================
 
 # Locate the existing web_ui/app.py (in-repo ../web_ui/app.py or packaged web_ui/app.py)
 web_app_path() {
     local p
-    if [[ -n ${NFSHARE_WEB_APP:-} && -f $NFSHARE_WEB_APP ]]; then
-        readlink -f "$NFSHARE_WEB_APP" 2>/dev/null || echo "$NFSHARE_WEB_APP"
+    if [[ -n ${NFS_SHARE_WEB_APP:-} && -f $NFS_SHARE_WEB_APP ]]; then
+        readlink -f "$NFS_SHARE_WEB_APP" 2>/dev/null || echo "$NFS_SHARE_WEB_APP"
         return 0
     fi
-    for p in "$NFSHARE_ROOT/../../../web_ui/app.py" "$NFSHARE_ROOT/web_ui/app.py"; do
+    for p in "$NFS_SHARE_ROOT/../web_ui/app.py" "$NFS_SHARE_ROOT/web_ui/app.py"; do
         if [[ -f $p ]]; then
             readlink -f "$p" 2>/dev/null || echo "$p"
             return 0
@@ -24,10 +24,10 @@ web_python() {
     local app app_dir py
     app=$(web_app_path 2>/dev/null || true)
     app_dir=$(dirname "${app:-/nonexistent}")
-    if [[ -n ${NFSHARE_PYTHON:-} && -x $NFSHARE_PYTHON ]]; then
-        echo "$NFSHARE_PYTHON"; return 0
+    if [[ -n ${NFS_SHARE_PYTHON:-} && -x $NFS_SHARE_PYTHON ]]; then
+        echo "$NFS_SHARE_PYTHON"; return 0
     fi
-    for py in "$app_dir/../venv/bin/python3" "$NFSHARE_ROOT/venv/bin/python3" "$(command -v python3 2>/dev/null || true)"; do
+    for py in "$app_dir/../venv/bin/python3" "$NFS_SHARE_ROOT/../venv/bin/python3" "$NFS_SHARE_ROOT/venv/bin/python3" "$(command -v python3 2>/dev/null || true)"; do
         [[ -n $py && -x $py ]] || continue
         if "$py" -c "import flask" >/dev/null 2>&1; then
             echo "$py"; return 0
@@ -40,7 +40,7 @@ web_python() {
 web_start() {
     local lan=$1 bind=127.0.0.1 args i app py
     app=$(web_app_path) || { err "web_ui/app.py not found (expected ../web_ui/app.py)."; return 1; }
-    py=$(web_python) || { err "Python 3 with Flask is required for web/internet sharing (run ./start_web_ui.sh or install Flask)."; return 1; }
+    py=$(web_python) || { err "Python 3 with Flask is required for web/internet sharing (run 'nfs-share doctor' or install python3-flask)."; return 1; }
     (( lan )) && bind=0.0.0.0
     if [[ -z $S_PORT ]]; then S_PORT=$(find_port 8080)
     elif ! port_free "$S_PORT"; then err "Port $S_PORT is already in use."; return 1; fi

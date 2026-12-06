@@ -1,58 +1,66 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# nfshare - share any folder from the terminal: LAN (NFS / web) or the internet
-#           (free Cloudflare tunnel). Replaces nfs_manager.sh.
+# nfs_share.sh (command: nfs-share)
+# Unified CLI & interactive TUI to share any folder over LAN (NFS / Web) or the
+# Internet (free Cloudflare Quick Tunnel).
 # ==============================================================================
 set -uo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
-NFSHARE_ROOT="$(dirname "$(dirname "$SELF")")"
-NFSHARE_LIB="$NFSHARE_ROOT/lib"
+NFS_SHARE_ROOT="$(dirname "$SELF")"
+NFS_SHARE_LIB="$NFS_SHARE_ROOT/lib"
 
-# Started with "sudo nfshare"? Drop back to the real user; we call sudo only where needed.
-if [[ $EUID -eq 0 && -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] && command -v runuser >/dev/null; then
-    exec runuser -u "$SUDO_USER" -- env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND \
-        HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6)" "$SELF" "$@"
-fi
+# If invoked via "sudo nfs_share.sh ..." for user-scoped commands, drop back to
+# the real user so state lives in ~/.local/state/nfs-share; sudo is called only where needed.
+case "${1:-menu}" in
+    mount|test|selftest) ;;
+    *)
+        if [[ $EUID -eq 0 && -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]] && command -v runuser >/dev/null; then
+            exec runuser -u "$SUDO_USER" -- env -u SUDO_USER -u SUDO_UID -u SUDO_GID -u SUDO_COMMAND \
+                HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6)" "$SELF" "$@"
+        fi
+        ;;
+esac
 
-for f in common nfs web shares ui selftest; do
+for f in helpers nfs_engine web_tunnel share_manager tui_browser test_suite; do
     # shellcheck disable=SC1090
-    source "$NFSHARE_LIB/$f.sh" || { echo "nfshare: cannot load $f.sh" >&2; exit 1; }
+    source "$NFS_SHARE_LIB/$f.sh" || { echo "nfs-share: cannot load $f.sh" >&2; exit 1; }
 done
 ensure_dirs
 share_reset
 
 usage() {
     cat <<EOF
-${BOLD}nfshare $NFSHARE_VERSION${NC} - share folders from the terminal (LAN + internet)
+${BOLD}nfs-share $NFS_SHARE_VERSION${NC} - share folders from the terminal (LAN + internet)
 
 ${BOLD}Usage:${NC}
-  nfshare                      interactive menu
-  nfshare share [DIR] [opts]   share a folder (no DIR = pick it in the terminal)
-  nfshare list                 show active shares + how to reach them
-  nfshare stop [ID|--all]      stop a share
-  nfshare connect [LINK|IP]    open someone's share (web link) or mount an NFS share
-  nfshare get URL [DEST]       download a file (or a whole folder if URL ends with /)
-  nfshare unmount [--all]      unmount nfshare NFS mounts
-  nfshare selftest             verify NFS works on this machine (needs sudo)
-  nfshare doctor               check / install dependencies
-  nfshare cleanup [--purge]    stop everything, unmount, optionally delete state
+  nfs-share                              interactive menu
+  nfs-share share [DIR] [opts]           share a folder (no DIR = pick in terminal)
+  nfs-share list                         show active shares + how to reach them
+  nfs-share stop [ID|--all]              stop an active share
+  nfs-share connect [LINK|IP]            browse a web share link or mount a LAN NFS share
+  nfs-share get URL [DEST]               download file (or folder as .zip if URL ends with /)
+  nfs-share mount IP [REMOTE] [LOCAL] [--fstab]   non-interactive NFS mount
+  nfs-share unmount [--all]              unmount nfs-share NFS mounts
+  nfs-share test                         verify NFS works on this machine (needs sudo)
+  nfs-share doctor                       check / install dependencies
+  nfs-share cleanup [--purge]            stop everything, unmount, optionally delete state
 
 ${BOLD}share options:${NC}
   --ro | --rw            read-only (default) or read & write
-  --nfs                  LAN: NFS export (mount as a real folder on Linux)
-  --lan | --web          LAN: web link (browser / curl, any OS)
-  --internet             Internet: public https link via free Cloudflare tunnel
+  --nfs                  LAN: dynamic NFS export (mount as a real folder on Linux)
+  --lan | --web          LAN: secret-token web link (browser / curl, any OS)
+  --internet             Internet: public HTTPS link via free Cloudflare tunnel
   --all                  all of the above
-  --clients CIDR         who may use the LAN shares (default: your subnet)
+  --clients CIDR         allowed LAN clients (default: your subnet)
   --port N               web port (default: first free from 8080)
-  -y, --yes              don't ask questions
+  -y, --yes              don't ask interactive prompts
 
 ${BOLD}Examples:${NC}
-  nfshare share ~/Documents --internet
-  nfshare share /srv/photos --rw --nfs --lan
-  nfshare connect https://something.trycloudflare.com/<token>/
-  nfshare connect 192.168.1.20
+  ./scripts/nfs_share.sh share ~/Documents --internet
+  ./scripts/nfs_share.sh share /srv/photos --rw --nfs --lan
+  ./scripts/nfs_share.sh connect https://something.trycloudflare.com/<token>/
+  ./scripts/nfs_share.sh connect 192.168.1.20
 EOF
 }
 
@@ -76,7 +84,7 @@ cmd_share() {
     local interactive=0; [[ -t 0 && $yes == 0 ]] && interactive=1
 
     if [[ -z $dir ]]; then
-        (( interactive )) || { err "Give a folder, e.g.  nfshare share ~/Documents"; return 1; }
+        (( interactive )) || { err "Give a folder, e.g.  nfs-share share ~/Documents"; return 1; }
         pick_folder "$PWD" || { info "Cancelled."; return 1; }
         dir=$PICKED
     fi
@@ -124,21 +132,27 @@ cmd_share() {
 
 # ------------------------------------------------------------------ doctor ---
 cmd_doctor() {
-    local fix=0 row
+    local fix=0 need_flask=0 row
     row() { printf '  %-14s %s\n' "$1" "$2"; }
-    echo "${BOLD}nfshare environment${NC}"
+    echo "${BOLD}nfs-share environment${NC}"
     for c in bash python3 curl; do
         if have "$c"; then row "$c" "${GREEN}ok${NC}"; else row "$c" "${RED}missing${NC}"; fix=1; fi
     done
-    if web_app_path >/dev/null && web_python >/dev/null; then row "web UI" "${GREEN}ok${NC} ($(web_app_path))"; else row "web UI" "${YELLOW}Flask or web_ui/app.py not ready (needed for --lan/--internet)${NC}"; fi
+    if web_app_path >/dev/null && web_python >/dev/null; then
+        row "web UI" "${GREEN}ok${NC} ($(web_app_path))"
+    else
+        row "web UI" "${YELLOW}Flask or web_ui/app.py not ready (needed for --lan/--internet)${NC}"
+        need_flask=1
+    fi
     if have exportfs; then row "NFS server" "${GREEN}ok${NC}"; else row "NFS server" "${YELLOW}not installed (needed for --nfs)${NC}"; fi
     if have mount.nfs; then row "NFS client" "${GREEN}ok${NC}"; else row "NFS client" "${YELLOW}not installed (needed to mount NFS)${NC}"; fi
     if cf_bin >/dev/null; then row "cloudflared" "${GREEN}ok${NC} ($(cf_bin))"; else row "cloudflared" "${YELLOW}not installed (needed for --internet)${NC}"; fi
-    if fw_active 2>/dev/null; then row "ufw firewall" "active (nfshare opens/closes ports itself)"; else row "ufw firewall" "inactive / not installed"; fi
+    if fw_active 2>/dev/null; then row "ufw firewall" "active (ports managed per-share)"; else row "ufw firewall" "inactive / not installed"; fi
     row "LAN address" "$(lan_ip || echo unknown)  subnet: $(lan_cidr 2>/dev/null || echo unknown)"
     echo
     if ask_yn "Install anything missing now?" n; then
         (( fix )) && pkg_install "python3 curl" "python3 curl" "python curl"
+        (( need_flask )) && pkg_install "python3-flask" "python3-flask" "python-flask"
         have exportfs   || nfs_ensure_server
         have mount.nfs  || nfs_ensure_client
         cf_bin >/dev/null || cf_install
@@ -147,8 +161,9 @@ cmd_doctor() {
 
 # ----------------------------------------------------------------- cleanup ---
 cmd_cleanup() {
-    local purge=0; [[ ${1:-} == --purge ]] && purge=1
-    echo "${BOLD}${CYAN}== nfshare cleanup ==${NC}"
+    local purge=0
+    [[ ${1:-} == --purge ]] && purge=1
+    echo "${BOLD}${CYAN}== nfs-share cleanup ==${NC}"
     share_stop_all
     nfs_unmount_all
     if (( purge )); then
@@ -163,14 +178,14 @@ menu() {
     while true; do
         [[ -t 1 ]] && clear
         echo "${BOLD}${CYAN}=====================================================${NC}"
-        echo "${BOLD}${CYAN}   nfshare $NFSHARE_VERSION  -  share folders, LAN & Internet${NC}"
+        echo "${BOLD}${CYAN}   nfs-share $NFS_SHARE_VERSION  -  LAN (NFS/Web) & Internet Sharing${NC}"
         echo "${BOLD}${CYAN}=====================================================${NC}"
         echo " ${DIM}host: $(hostname)  LAN: $(lan_ip || echo ?)  active shares: $(share_count)${NC}"
         echo
-        echo "  ${GREEN}1)${NC} Share a folder"
+        echo "  ${GREEN}1)${NC} Share a folder (NFS / LAN web / Cloudflare tunnel)"
         echo "  ${GREEN}2)${NC} Active shares (links & details)"
         echo "  ${GREEN}3)${NC} Stop a share"
-        echo "  ${GREEN}4)${NC} Connect to a share (link / LAN server)"
+        echo "  ${GREEN}4)${NC} Connect to a share (web link / LAN NFS server)"
         echo "  ${GREEN}5)${NC} Mounted shares / unmount"
         echo "  ${GREEN}6)${NC} Self-test NFS on this machine"
         echo "  ${GREEN}7)${NC} Doctor (check / install dependencies)"
@@ -184,10 +199,10 @@ menu() {
             3) share_stop_menu; pause ;;
             4) cmd_connect; pause ;;
             5) nfs_unmount_menu; pause ;;
-            6) run_selftest; pause ;;
+            6) run_test_suite; pause ;;
             7) cmd_doctor; pause ;;
             8) cmd_cleanup; pause ;;
-            q|Q) echo "Shares keep running in the background. Stop with: nfshare stop --all"; break ;;
+            q|Q) echo "Shares keep running in the background. Stop with: nfs-share stop --all"; break ;;
             *) ;;
         esac
     done
@@ -207,11 +222,12 @@ main() {
                             esac ;;
         connect|open|c)     cmd_connect "${1:-}" ;;
         get)                cmd_get "$@" ;;
+        mount)              nfs_mount_direct "$@" ;;
         unmount|umount)     if [[ ${1:-} == --all ]]; then nfs_unmount_all; else nfs_unmount_menu; fi ;;
-        selftest|test)      run_selftest ;;
+        selftest|test)      run_test_suite ;;
         doctor)             cmd_doctor ;;
         cleanup)            cmd_cleanup "$@" ;;
-        version|--version|-v) echo "nfshare $NFSHARE_VERSION" ;;
+        version|--version|-v) echo "nfs-share $NFS_SHARE_VERSION" ;;
         help|--help|-h)     usage ;;
         *)                  err "Unknown command: $cmd"; usage; exit 1 ;;
     esac

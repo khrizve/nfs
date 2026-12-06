@@ -178,7 +178,7 @@ def is_safe_path(target_path: Path) -> bool:
 
 
 def _share_list_text(directory: Path) -> Response:
-    """Plain-text directory listing compatible with `nfshare connect`."""
+    """Plain-text directory listing compatible with `nfs-share connect`."""
     lines = ["#mode\t%s" % ("rw" if SHARE_RW else "ro")]
     entries = []
     try:
@@ -229,10 +229,10 @@ def _safe_mimetype(file_path: Path) -> str:
 
 
 def _share_handle_put(target: Path) -> Response:
-    """Handles HTTP PUT uploads from `nfshare connect` / `curl -T`."""
+    """Handles HTTP PUT uploads from `nfs-share connect` / `curl -T`."""
     if request.content_length is None:
         return Response("Content-Length required\n", status=411, mimetype="text/plain")
-    tmp = Path(str(target) + ".nfshare-part")
+    tmp = Path(str(target) + ".nfs-share-part")
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         left = request.content_length
@@ -648,22 +648,6 @@ def api_delete_file():
             return jsonify({"success": True, "message": f"Deleted {target.name} via sudo."})
         return jsonify({"success": False, "error": err}), 500
 
-@app.route("/api/action/setup-server", methods=["POST"])
-def api_setup_server():
-    """Runs setup_server.sh with target subnet."""
-    if SHARE_MODE:
-        return jsonify({"success": False, "error": "Disabled in share mode"}), 403
-    data = request.json or {}
-    subnet = data.get("subnet", "127.0.0.1").strip() or "127.0.0.1"
-    script = SCRIPTS_DIR / "setup_server.sh"
-
-    code, out, err = run_cmd([str(script), subnet], as_sudo=True)
-    return jsonify({
-        "success": (code == 0),
-        "code": code,
-        "output": out or err
-    })
-
 @app.route("/api/action/mount", methods=["POST"])
 def api_mount():
     """Mounts a remote share to a local mount point."""
@@ -675,8 +659,8 @@ def api_mount():
     mount_point = data.get("mount_point", "/mnt/nfs/general").strip()
     enable_fstab = "true" if data.get("enable_fstab") else "false"
 
-    script = SCRIPTS_DIR / "setup_client.sh"
-    code, out, err = run_cmd([str(script), server_ip, remote_share, mount_point, enable_fstab], as_sudo=True)
+    script = SCRIPTS_DIR / "nfs_share.sh"
+    code, out, err = run_cmd([str(script), "mount", server_ip, remote_share, mount_point, enable_fstab], as_sudo=True)
     return jsonify({
         "success": (code == 0),
         "code": code,
@@ -702,14 +686,12 @@ def api_unmount():
 
 @app.route("/api/action/test-suite", methods=["POST"])
 def api_test_suite():
-    """Executes test_suite.sh and returns raw test output."""
+    """Executes nfs_share.sh test and returns raw test output."""
     if SHARE_MODE:
         return jsonify({"success": False, "error": "Disabled in share mode"}), 403
-    data = request.json or {}
-    server_ip = data.get("server_ip", "127.0.0.1").strip() or "127.0.0.1"
-    script = SCRIPTS_DIR / "test_suite.sh"
+    script = SCRIPTS_DIR / "nfs_share.sh"
 
-    code, out, err = run_cmd([str(script), server_ip], as_sudo=True)
+    code, out, err = run_cmd([str(script), "test"], as_sudo=True)
     # Strip ANSI color codes for clean HTML display
     clean_out = subprocess.run(
         ["sed", "-r", "s/\\x1B\\[[0-9;]*[mK]//g"],
@@ -771,7 +753,7 @@ def api_benchmark():
 
 @app.route("/<path:subpath>", methods=["GET", "HEAD", "PUT"])
 def share_subpath(subpath):
-    """Serves raw files, ?ls, ?zip, and PUT uploads for `nfshare` share mode."""
+    """Serves raw files, ?ls, ?zip, and PUT uploads for `nfs-share` share mode."""
     if not SHARE_MODE or SHARE_ROOT is None:
         return jsonify({"success": False, "error": "Not found"}), 404
 
@@ -812,7 +794,7 @@ def share_subpath(subpath):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="NFS Drive Web UI / nfshare HTTP server")
+    ap = argparse.ArgumentParser(description="NFS Drive Web UI / nfs-share HTTP server")
     ap.add_argument("--root", help="Share a single directory behind a secret token")
     ap.add_argument("--port", type=int, help="Port to listen on")
     ap.add_argument("--bind", help="Bind address (default: 0.0.0.0 or HOST env)")
@@ -829,7 +811,7 @@ def main():
     port = args.port or int(os.environ.get("PORT", 5000))
     if SHARE_MODE:
         print(
-            f"nfshare web (web_ui): {SHARE_ROOT} on {host}:{port} ({'rw' if SHARE_RW else 'ro'})",
+            f"nfs-share web (web_ui): {SHARE_ROOT} on {host}:{port} ({'rw' if SHARE_RW else 'ro'})",
             file=sys.stderr,
             flush=True,
         )

@@ -1421,15 +1421,6 @@
 
           <div class="dashboard-grid">
             <div class="m-card">
-              <div class="m-card-title">Server Setup (setup_server.sh)</div>
-              <label class="field-label">Allowed Client IP / Subnet</label>
-              <div class="setup-row">
-                <input type="text" id="setup-subnet" class="text-input" value="127.0.0.1" placeholder="e.g. 127.0.0.1 or 192.168.1.0/24">
-                <button class="btn-primary" onclick="runSetupServer()">Initialize</button>
-              </div>
-            </div>
-
-            <div class="m-card">
               <div class="m-card-title">Quick Mount Client Share</div>
               <div class="mount-inputs-grid">
                 <div>
@@ -2463,19 +2454,6 @@
       } catch (err) {
         console.error(err);
       }
-    }
-
-    async function runSetupServer() {
-      const subnet = document.getElementById('setup-subnet').value.trim();
-      showToast(`Configuring NFS Server for ${subnet}...`);
-      const res = await fetch(`${API_BASE}/api/action/setup-server`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subnet })
-      });
-      const data = await res.json();
-      showToast(data.success ? 'Server configured successfully!' : ('Setup failed: ' + data.output), !data.success);
-      loadStatus();
     }
 
     async function runMountClient() {
