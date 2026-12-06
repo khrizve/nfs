@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# nfshare - shares.sh : create / list / stop shares (state kept per-share)
+# share_manager.sh : create / list / stop shares (state kept per-share)
 # ==============================================================================
 
 S_VARS=(S_ID S_PATH S_MODE S_NFS S_LAN S_NET S_CLIENTS S_PORT S_TOKEN S_URL_LAN S_URL_NET S_STARTED S_FW)
@@ -98,19 +98,19 @@ share_info() { # S_* loaded
     echo "  Folder   : $S_PATH"
     if [[ $S_NFS == 1 ]]; then
         echo "  ${BOLD}LAN (NFS)${NC}: $ip:$S_PATH   ${DIM}(allowed: $S_CLIENTS)${NC}"
-        echo "     other Linux PC ->  ${GREEN}nfshare connect $ip${NC}"
+        echo "     other Linux PC ->  ${GREEN}nfs-share connect $ip${NC}"
         echo "     or manually    ->  sudo mount -t nfs $ip:$S_PATH /mnt/x"
     fi
     if [[ $S_LAN == 1 ]]; then
         echo "  ${BOLD}LAN (web)${NC}: ${S_URL_LAN}"
-        echo "     any device -> open the link in a browser, or  ${GREEN}nfshare connect '${S_URL_LAN}'${NC}"
+        echo "     any device -> open the link in a browser, or  ${GREEN}nfs-share connect '${S_URL_LAN}'${NC}"
     fi
     if [[ $S_NET == 1 ]]; then
         echo "  ${BOLD}Internet${NC} : ${S_URL_NET}"
-        echo "     anywhere   -> open the link, or  ${GREEN}nfshare connect '${S_URL_NET}'${NC}"
+        echo "     anywhere   -> open the link, or  ${GREEN}nfs-share connect '${S_URL_NET}'${NC}"
         echo "     ${DIM}(HTTPS via Cloudflare; the secret link is the password - share it carefully)${NC}"
     fi
-    echo "  Stop with: nfshare stop $S_ID"
+    echo "  Stop with: nfs-share stop $S_ID"
 }
 
 share_stop() {
@@ -135,7 +135,7 @@ share_list() {
     for id in $(share_ids); do
         share_load "$id" && { share_info; echo; n=$((n+1)); }
     done
-    (( n )) || info "No active shares. Start one with:  nfshare share"
+    (( n )) || info "No active shares. Start one with:  nfs-share share"
 }
 
 share_count() { local n=0 id; for id in $(share_ids); do n=$((n+1)); done; echo "$n"; }

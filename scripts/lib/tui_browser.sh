@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# nfshare - ui.sh : terminal folder picker + remote (web) share browser
+# tui_browser.sh : terminal folder picker + remote (web) share browser
 # ==============================================================================
 
 PICKED=""
@@ -62,7 +62,7 @@ dl_url() { # url name
     else rm -f "$dest"; err "Download failed."; return 1; fi
 }
 
-# remote_browse SHARE_URL   (the link printed by `nfshare share`)
+# remote_browse SHARE_URL   (the link printed by `nfs-share share`)
 remote_browse() {
     local base=${1%%\?*}; base=${base%/}
     local relenc="" out="" line t s n i cmd arg mode="ro" shown
@@ -161,10 +161,10 @@ cmd_connect() {
     else nfs_connect "$target"; fi
 }
 
-# Non-interactive download: nfshare get URL [DEST_DIR]   (URL ending in / = whole folder as zip)
+# Non-interactive download: nfs-share get URL [DEST_DIR]   (URL ending in / = whole folder as zip)
 cmd_get() {
     local url=${1:-} dest=${2:-$DOWNLOAD_DIR} name
-    [[ -n $url ]] || die "Usage: nfshare get URL [dest-dir]"
+    [[ -n $url ]] || die "Usage: nfs-share get URL [dest-dir]"
     mkdir -p "$dest"
     if [[ $url == */ ]]; then
         curl -fL --progress-bar -o "$dest/share.zip" "${url}?zip" && ok "Saved $dest/share.zip"

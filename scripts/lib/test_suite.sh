@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# nfshare - selftest.sh : adapted from test_suite.sh
-# Creates two throw-away folders, exports them to 127.0.0.1 with the SAME
-# options nfshare uses, mounts them and verifies behaviour. Cleans up after.
+# test_suite.sh : Automated 6-step NFS verification self-test.
+# Creates throw-away read-only and read-write folders, exports them dynamically
+# on 127.0.0.1, mounts them, runs 6 checks, and cleans up completely.
 # ==============================================================================
 
-run_selftest() {
+run_test_suite() {
     need_root || return 1
     nfs_ensure_server || return 1
     nfs_ensure_client || return 1
@@ -29,12 +29,14 @@ run_selftest() {
     t_pass() { echo "${GREEN}[PASS]${NC} $1"; pass=$((pass+1)); }
     t_fail() { echo "${RED}[FAIL]${NC} $1"; failed=$((failed+1)); }
 
-    echo "${BOLD}${CYAN}=========== nfshare self-test (localhost) ===========${NC}"
+    echo "${BOLD}${CYAN}=========== nfs-share self-test (localhost) ===========${NC}"
     nfs_export_add "$T/export_ro" 127.0.0.1 ro && nfs_export_add "$T/export_rw" 127.0.0.1 rw || { st_cleanup; return 1; }
-    as_root mount -t nfs -o ro 127.0.0.1:"$T/export_ro" "$M/ro" 2>/dev/null || true
-    as_root mount -t nfs -o rw 127.0.0.1:"$T/export_rw" "$M/rw" 2>/dev/null || true
+    as_root mount -t nfs -o ro 127.0.0.1:"$T/export_ro" "$M/ro" 2>/dev/null \
+        || as_root mount -t nfs -o ro,vers=3 127.0.0.1:"$T/export_ro" "$M/ro" 2>/dev/null || true
+    as_root mount -t nfs -o rw 127.0.0.1:"$T/export_rw" "$M/rw" 2>/dev/null \
+        || as_root mount -t nfs -o rw,vers=3 127.0.0.1:"$T/export_rw" "$M/rw" 2>/dev/null || true
 
-    t_hdr 1 "Dynamic export registration"
+    t_hdr 1 "Dynamic export registration & RPC mount"
     if as_root exportfs -s 2>/dev/null | grep -qF "$T/export_rw" && mountpoint -q "$M/rw" && mountpoint -q "$M/ro"; then
         t_pass "Folders were exported on the fly and mounted over NFS."
     else
@@ -49,7 +51,7 @@ run_selftest() {
 
     t_hdr 3 "Read/write data integrity"
     if mountpoint -q "$M/rw"; then
-        local tok="nfshare_token_$(date +%s%N)"
+        local tok="nfs_share_token_$(date +%s%N)"
         echo "$tok" >"$M/rw/integrity.dat" 2>/dev/null
         if [[ $(cat "$M/rw/integrity.dat" 2>/dev/null) == "$tok" ]]; then t_pass "Written and read back byte-for-byte."
         else t_fail "Data mismatch or write denied."; fi
@@ -71,7 +73,7 @@ run_selftest() {
         if (( c == 5 )); then t_pass "All 5 parallel writers succeeded."; else t_fail "Expected 5 files, found $c."; fi
     else t_fail "RW mount not available."; fi
 
-    t_hdr 6 "Throughput (16 MB)"
+    t_hdr 6 "Throughput & I/O latency (16 MB)"
     if mountpoint -q "$M/rw"; then
         local s e w r
         s=$(date +%s%N); dd if=/dev/zero of="$M/rw/bench.bin" bs=1M count=16 conv=fdatasync status=none 2>/dev/null; e=$(date +%s%N); w=$(( (e-s)/1000000 ))
@@ -80,6 +82,7 @@ run_selftest() {
     else t_fail "RW mount not available."; fi
 
     st_cleanup; trap - INT
-    echo; echo "${BOLD}Result: ${GREEN}$pass passed${NC}, ${RED}$failed failed${NC} (of $total)"
+    echo
+    echo "${BOLD}Result: ${GREEN}$pass passed${NC}, ${RED}$failed failed${NC} (of $total)"
     (( failed == 0 ))
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# nfshare installer:  sudo ./install.sh [--prefix /usr/local] [--deps] | --uninstall
+# nfs-share installer:  sudo ./install.sh [--prefix /usr/local] [--deps] | --uninstall
 set -euo pipefail
 
 PREFIX=/usr/local; ACTION=install; DEPS=0
@@ -17,11 +17,11 @@ done
 [[ $EUID -eq 0 ]] || exec sudo "$0" "$@"
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DEST="$PREFIX/lib/nfshare"
+DEST="$PREFIX/lib/nfs-share"
 
 if [[ $ACTION == uninstall ]]; then
-    rm -rf "$DEST" "$PREFIX/bin/nfshare"
-    echo "nfshare removed. (Per-user data in ~/.local/state/nfshare left untouched.)"
+    rm -rf "$DEST" "$PREFIX/bin/nfs-share"
+    echo "nfs-share removed. (Per-user data in ~/.local/state/nfs-share left untouched.)"
     exit 0
 fi
 
@@ -36,16 +36,22 @@ fi
 
 rm -rf "$DEST"
 mkdir -p "$DEST" "$PREFIX/bin"
-cp -r "$SRC/bin" "$SRC/lib" "$DEST/"
-if [[ -f "$SRC/../../../web_ui/app.py" ]]; then
-    mkdir -p "$DEST/web_ui"
-    cp -r "$SRC/../../../web_ui/app.py" "$SRC/../../../web_ui/requirements.txt" "$SRC/../../../web_ui/templates" "$DEST/web_ui/"
-    find "$DEST" -name __pycache__ -type d -prune -exec rm -rf {} +
-fi
-chmod 755 "$DEST/bin/nfshare"
-chmod 644 "$DEST"/lib/*.sh
-ln -sf "$DEST/bin/nfshare" "$PREFIX/bin/nfshare"
+cp "$SRC/nfs_share.sh" "$DEST/"
+cp -r "$SRC/lib" "$DEST/"
 
-echo "Installed: $PREFIX/bin/nfshare"
-echo "Run:  nfshare        (menu)   |   nfshare share ~/Documents --internet"
-echo "Tip:  nfshare doctor  checks what is still missing (NFS packages, cloudflared)."
+for WEB_SRC in "$SRC/../web_ui" "$SRC/web_ui"; do
+    if [[ -f "$WEB_SRC/app.py" ]]; then
+        mkdir -p "$DEST/web_ui"
+        cp -r "$WEB_SRC/app.py" "$WEB_SRC/requirements.txt" "$WEB_SRC/templates" "$DEST/web_ui/"
+        find "$DEST" -name __pycache__ -type d -prune -exec rm -rf {} +
+        break
+    fi
+done
+
+chmod 755 "$DEST/nfs_share.sh"
+chmod 644 "$DEST"/lib/*.sh
+ln -sf "$DEST/nfs_share.sh" "$PREFIX/bin/nfs-share"
+
+echo "Installed: $PREFIX/bin/nfs-share"
+echo "Run:  nfs-share      (menu)   |   nfs-share share ~/Documents --internet"
+echo "Tip:  nfs-share doctor  checks what is still missing (NFS packages, cloudflared)."

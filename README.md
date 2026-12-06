@@ -22,12 +22,23 @@ Designed specifically for **Operating Systems Lab** curricula.
 NFS/
 ├── config/
 │   └── exports.template        # Reference /etc/exports template with detailed option documentation
+├── dist/
+│   ├── nfs-share_1.0.0_all.deb # Prebuilt Debian/Ubuntu package for nfs-share
+│   └── nfs-share-1.0.0.tar.gz  # Portable nfs-share source & installer archive
 ├── scripts/
-│   ├── setup_server.sh         # Installs & configures NFS Server with multi-tier exports
-│   ├── setup_client.sh         # Installs client utilities & mounts remote NFS shares
-│   ├── test_suite.sh           # Automated 6-step verification suite (A+ grading rubric)
-│   ├── nfs_manager.sh          # Interactive Menu-Driven Terminal UI for demo/viva
-│   └── cleanup.sh              # Safely unmounts and reverts lab configurations
+│   ├── nfs_share.sh            # Unified CLI & interactive TUI (installs as `nfs-share`)
+│   ├── lib/
+│   │   ├── helpers.sh          # Shared logging, privilege, package, network & PID utilities
+│   │   ├── nfs_engine.sh       # Dynamic NFS server, client mounting, UFW & LAN scanner
+│   │   ├── web_tunnel.sh       # Token-protected Flask web share & Cloudflare Quick Tunnel
+│   │   ├── share_manager.sh    # Per-share lifecycle & state management
+│   │   ├── tui_browser.sh      # Terminal folder picker & remote curl web browser
+│   │   └── test_suite.sh       # Automated 6-step verification self-test
+│   ├── install.sh              # Multi-distro installer
+│   └── build-deb.sh            # Builds .deb and .tar.gz packages into dist/
+├── web_ui/
+│   ├── app.py                  # Token-protected nfs-share Flask HTTP file server & Web Explorer
+│   └── templates/index.html    # Browser dashboard & file explorer UI
 ├── demo/
 │   ├── docker-compose.yml      # Multi-node simulation (1 Server + 2 Clients on virtual subnet)
 │   └── run_docker_demo.sh      # One-click automated container test
@@ -71,120 +82,81 @@ mount -t nfs -o rw,sync,hard,intr,rsize=8192,wsize=8192,timeo=600 <server_ip>:<s
 
 ## 🚀 Quick Start Guide
 
-### Method 1: Web UI Control Center & File Explorer (Ultimate Demo)
+### Method 1: Interactive Terminal Menu (`nfs-share`)
 
-Launch the modern browser dashboard to manage exports, mounts, live file browsing, automated tests, and benchmarks:
-
-```bash
-cd /home/rizve/Documents/os-project/nfs
-./start_web_ui.sh
-```
-Open **`http://localhost:5000`** in your browser. Features included:
-- **Live Daemons & Exports Monitor**: Real-time status of `nfs-kernel-server` and `rpcbind`.
-- **Live File Explorer**: Create, browse, and edit files on remote and local mount paths in real time.
-- **One-Click Test Runner**: Run all 6 grading test scenarios and view formatted results.
-- **Performance Benchmark**: Live latency (ms) and throughput (MB/s) read/write testing.
-
----
-
-### Method 2: Interactive Terminal Menu (CLI Presentation / Demo)
-
-The easiest way to run and showcase via terminal is via the interactive manager:
+Launch the unified interactive menu (or install system-wide via `sudo apt install ./dist/nfs-share_1.0.0_all.deb`):
 
 ```bash
-cd /home/rizve/Documents/os-project/nfs/scripts
-./nfs_manager.sh
+./scripts/nfs_share.sh
 ```
 
-This presents a terminal menu:
 ```
-====================================================================
-          OPERATING SYSTEMS LAB: NFS MANAGEMENT CLI                
-====================================================================
-Select an action:
-  1) Setup NFS Server (Install, create shares, configure /etc/exports)
-  2) Add a Custom Directory Export to NFS Server
-  3) Setup & Mount NFS Client
-  4) View Active NFS Status (Exports, Mounts, RPC Services)
-  5) Run Automated NFS Test Suite (Grading & Verification)
-  6) Run NFS Performance Benchmark
-  7) Unmount & Clean Lab Environment
-  8) Exit
---------------------------------------------------------------------
+=====================================================
+   nfs-share 1.0.0  -  LAN (NFS/Web) & Internet Sharing
+=====================================================
+  1) Share a folder (NFS / LAN web / Cloudflare tunnel)
+  2) Active shares (links & details)
+  3) Stop a share
+  4) Connect to a share (web link / LAN NFS server)
+  5) Mounted shares / unmount
+  6) Self-test NFS on this machine
+  7) Doctor (check / install dependencies)
+  8) Cleanup (stop all, unmount)
+  q) Quit
 ```
 
 ---
 
-### Method 2: Manual Script Execution (Single Machine Loopback or Multi-VM)
+### Method 2: Direct CLI Commands (LAN NFS, Web Link, or Internet Tunnel)
 
-#### Step 1: Configure NFS Server
-On the machine acting as the NFS server:
+#### Share a folder
 ```bash
-sudo ./scripts/setup_server.sh 127.0.0.1
-# Or for a LAN / VM subnet:
-# sudo ./scripts/setup_server.sh 192.168.1.0/24
-```
-**What this does:**
-1. Installs `nfs-kernel-server` and `rpcbind`.
-2. Creates tiered directories:
-   - `/srv/nfs/public` (Read-only)
-   - `/srv/nfs/general` (Read-write collaborative)
-   - `/srv/nfs/secure` (Restricted)
-3. Configures `/etc/exports` with access control rules.
-4. Restarts `nfs-kernel-server` and activates exports via `exportfs -rav`.
-
-#### Step 2: Configure NFS Client & Mount
-On the client machine (or localhost for testing):
-```bash
-# Mount General Collaborative Share
-sudo ./scripts/setup_client.sh 127.0.0.1 /srv/nfs/general /mnt/nfs/general false
-
-# Mount Public Read-Only Share
-sudo ./scripts/setup_client.sh 127.0.0.1 /srv/nfs/public /mnt/nfs/public false
+./scripts/nfs_share.sh share ~/Documents --internet       # Public HTTPS link via Cloudflare tunnel
+./scripts/nfs_share.sh share ~/Downloads --rw --nfs --lan # LAN NFS export + LAN Web UI link
 ```
 
-#### Step 3: Run Automated Verification Tests
-Run the automated test suite to verify access control, root squashing, data integrity, and latency:
+#### Connect from another machine (or mount directly)
 ```bash
-sudo ./scripts/test_suite.sh 127.0.0.1
+# Interactive LAN scan / mount or web link browser
+./scripts/nfs_share.sh connect <SERVER_IP_OR_LINK>
+
+# Or non-interactive direct NFS mount
+sudo ./scripts/nfs_share.sh mount <SERVER_IP> /home/user/Downloads /mnt/nfs/downloads
+```
+
+#### Run Automated 6-Step Self-Test
+```bash
+sudo ./scripts/nfs_share.sh test
 ```
 
 **Test Suite Verification Checklist:**
-- [x] **Test 1**: RPC & Export Discovery (`showmount -e`)
+- [x] **Test 1**: Dynamic Export Registration & RPC Mount
 - [x] **Test 2**: Read-Only Policy Enforcement (attempts write, expects permission error)
-- [x] **Test 3**: Read-Write Integrity (writes token, reads back, verifies checksum)
-- [x] **Test 4**: Root Squashing Security (checks client root mapped to UID 65534 `nobody`)
+- [x] **Test 3**: Read-Write Integrity (writes token, reads back, verifies byte-for-byte)
+- [x] **Test 4**: Root Squashing Security (verifies client root is never server root)
 - [x] **Test 5**: Concurrency Test (5 parallel client processes writing simultaneously)
 - [x] **Test 6**: I/O Throughput & Latency (16MB sequential write/read)
 
-#### Step 4: Cleanup
-To cleanly unmount and reset test configurations:
+#### Stop & Cleanup
 ```bash
-sudo ./scripts/cleanup.sh
+./scripts/nfs_share.sh cleanup
 ```
 
 ---
 
 ### Method 3: Two Real Physical Machines (or 2 VMs on Wi-Fi / LAN)
 
-For the most realistic demonstration (e.g. between your laptop and another PC, or 2 VirtualBox/VMware virtual machines):
+For a real two-machine LAN demonstration:
 
-👉 **Detailed Step-by-Step Guide:** [TWO_MACHINE_LAN_GUIDE.md](file:///home/rizve/Documents/os-project/nfs/TWO_MACHINE_LAN_GUIDE.md)
-
-**Quick Summary of Steps:**
-1. **On Machine A (Server):** Find your IP (`hostname -I`). Then configure the server for your local Wi-Fi subnet:
+1. **On Machine A (Server):** Share any folder over LAN NFS (and/or Web):
    ```bash
-   sudo ./scripts/setup_server.sh 192.168.1.0/24
+   ./scripts/nfs_share.sh share ~/Downloads --rw --nfs --lan
    ```
-2. **On Machine B (Client):** Mount the shared folder from Machine A:
+2. **On Machine B (Client):** Scan the LAN or connect to Machine A's IP:
    ```bash
-   sudo ./scripts/setup_client.sh <SERVER_IP> /srv/nfs/general /mnt/nfs/general false
+   ./scripts/nfs_share.sh connect <SERVER_IP>
    ```
-3. **Verify:** Create a file on Machine B inside `/mnt/nfs/general/note.txt` and check it instantly appear on Machine A inside `/srv/nfs/general/note.txt`!
-4. **Run Verification Test Across LAN:**
-   ```bash
-   sudo ./scripts/test_suite.sh <SERVER_IP>
-   ```
+   Pick the folder from the menu — it mounts under `~/nfs-share-mounts/` automatically!
 
 ---
 

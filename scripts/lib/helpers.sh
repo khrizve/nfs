@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# nfshare - common.sh : shared helpers (sourced by bin/nfshare)
+# helpers.sh : shared logging, privilege, package, network & PID utilities (sourced by nfs_share.sh)
 # ==============================================================================
 
-NFSHARE_VERSION="1.0.0"
+NFS_SHARE_VERSION="1.0.0"
 export PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"   # exportfs/showmount live here on Debian
 
 if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
@@ -23,12 +23,12 @@ have() { command -v "$1" >/dev/null 2>&1; }
 REAL_USER="$(id -un)"
 REAL_HOME="${HOME:-$(getent passwd "$REAL_USER" | cut -d: -f6)}"
 
-STATE_DIR="${NFSHARE_STATE:-${XDG_STATE_HOME:-$REAL_HOME/.local/state}/nfshare}"
+STATE_DIR="${NFS_SHARE_STATE:-${XDG_STATE_HOME:-$REAL_HOME/.local/state}/nfs-share}"
 SHARES_DIR="$STATE_DIR/shares"
 RUN_DIR="$STATE_DIR/run"
 LOG_DIR="$STATE_DIR/logs"
-MOUNT_BASE="${NFSHARE_MOUNTS:-$REAL_HOME/nfshare-mounts}"
-DOWNLOAD_DIR="${NFSHARE_DOWNLOADS:-$REAL_HOME/Downloads/nfshare}"
+MOUNT_BASE="${NFS_SHARE_MOUNTS:-$REAL_HOME/nfs-share-mounts}"
+DOWNLOAD_DIR="${NFS_SHARE_DOWNLOADS:-$REAL_HOME/Downloads/nfs-share}"
 
 ensure_dirs() { mkdir -p "$SHARES_DIR" "$RUN_DIR" "$LOG_DIR" "$STATE_DIR/bin"; }
 

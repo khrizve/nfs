@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# nfshare - nfs.sh : NFS server + client logic
-# Adapted from setup_server.sh / setup_client.sh. Differences:
-#   * exports are added DYNAMICALLY (exportfs -o) for exactly the folder chosen,
-#     so /etc/exports is never edited and nothing is left behind after "stop"
-#   * firewall rules are tracked and removed again when the share stops
+# nfs_engine.sh : Dynamic NFS server, client mounting, UFW firewall tracking,
+#                 and LAN port-2049 discovery.
 # ==============================================================================
 
 # ------------------------------------------------------------------ server ---
@@ -29,17 +26,19 @@ nfs_export_add() {
     local path=$1 clients=$2 mode=$3 opts uid gid
     uid=$(stat -c %u "$path"); gid=$(stat -c %g "$path")
     opts="$mode,sync,no_subtree_check"
-    if [[ $mode == rw ]]; then
-        # every client acts as the folder owner -> writes just work, and root on
-        # a client can never act as root on the server
-        if [[ $uid == 0 ]]; then
+    if [[ $uid == 0 ]]; then
+        if [[ $mode == rw ]]; then
             warn "Folder is owned by root: clients will act as 'nobody' (65534)."
             warn "They can only write if the folder is world-writable."
-            uid=65534; gid=65534
+            opts+=",all_squash,anonuid=65534,anongid=65534"
+        else
+            opts+=",root_squash"
         fi
-        opts+=",all_squash,anonuid=$uid,anongid=$gid"
     else
-        opts+=",root_squash"
+        # Map clients to the folder owner for both ro and rw so folders inside
+        # 700 home directories are readable while kernel ro/rw enforces writes,
+        # and client root can never act as server root.
+        opts+=",all_squash,anonuid=$uid,anongid=$gid"
     fi
     as_root exportfs -o "$opts" "$clients:$path"
 }
@@ -60,7 +59,7 @@ fw_open() {
     local from=$S_CLIENTS p
     [[ $from == "*" ]] && from=any
     for p in "$@"; do
-        if as_root ufw allow from "$from" to any port "$p" proto tcp comment nfshare >/dev/null 2>&1; then
+        if as_root ufw allow from "$from" to any port "$p" proto tcp comment nfs-share >/dev/null 2>&1; then
             S_FW+="$p "
         fi
     done
@@ -95,39 +94,107 @@ nfs_ensure_client() {
     have mount.nfs || { err "mount.nfs still missing."; return 1; }
 }
 
-# nfs_connect SERVER_IP
+# Interactive client connect: nfs_connect SERVER_IP
 nfs_connect() {
-    local ip=$1 exports=() sel path name mp i
+    local ip=$1 exports=() acls=() line sel path acl mount_ip name mp i
     nfs_ensure_client || return 1
     info "Asking $ip for its shared folders..."
-    mapfile -t exports < <(showmount -e "$ip" 2>/dev/null | tail -n +2 | awk '{print $1}')
+    while IFS=$'\t' read -r path acl; do
+        [[ -n $path ]] || continue
+        exports+=("$path")
+        acls+=("${acl:-*}")
+    done < <(showmount -e "$ip" 2>/dev/null | tail -n +2 | awk '{acl=$NF; $NF=""; sub(/[[:space:]]+$/, ""); print $0 "\t" acl}')
+
     if (( ${#exports[@]} == 0 )); then
         warn "Could not list exports (firewall/NFSv4-only server?). You can type the path by hand."
         read -r -p "Remote folder path (e.g. /home/bob/Docs): " path || return 1
         [[ -n $path ]] || return 1
+        acl="*"
     else
         echo "${BOLD}Shared folders on $ip:${NC}"
-        for i in "${!exports[@]}"; do printf '  %2d) %s\n' $((i+1)) "${exports[i]}"; done
+        for i in "${!exports[@]}"; do
+            printf '  %2d) %-42s %s\n' $((i+1)) "${exports[i]}" "${DIM}[allowed: ${acls[i]}]${NC}"
+        done
         read -r -p "Pick one [1-${#exports[@]}] (q to cancel): " sel || return 1
         [[ $sel =~ ^[0-9]+$ ]] && (( sel>=1 && sel<=${#exports[@]} )) || { info "Cancelled."; return 1; }
         path=${exports[sel-1]}
+        acl=${acls[sel-1]}
     fi
+
+    mount_ip=$ip
+    if [[ "$acl" == "127.0.0.1" && "$ip" == "$(lan_ip 2>/dev/null)" ]]; then
+        info "Share is restricted to 127.0.0.1 on this machine; mounting via 127.0.0.1..."
+        mount_ip="127.0.0.1"
+    fi
+
     name=$(basename "$path"); name=${name//[^a-zA-Z0-9._-]/_}
     mp="$MOUNT_BASE/${ip//[:\/]/_}_${name}"
     mkdir -p "$mp"
     if mountpoint -q "$mp"; then ok "Already mounted at $mp"; return 0; fi
     need_root || return 1
-    info "Mounting $ip:$path -> $mp"
+    info "Mounting $mount_ip:$path -> $mp"
     local opts="hard,nosuid,nodev,timeo=600"
-    if as_root mount -t nfs -o "$opts" "$ip:$path" "$mp" 2>/dev/null \
-       || as_root mount -t nfs -o "$opts,vers=3" "$ip:$path" "$mp"; then
+    if as_root mount -t nfs -o "$opts" "$mount_ip:$path" "$mp" 2>/dev/null \
+       || as_root mount -t nfs -o "$opts,vers=3" "$mount_ip:$path" "$mp"; then
         ok "Mounted! Open it with:  cd \"$mp\""
         ls -la "$mp" 2>/dev/null | head -n 15
     else
         rmdir "$mp" 2>/dev/null || true
-        err "Mount failed. Check that the server is reachable and the share allows your IP."
+        err "Mount failed. Check that the server is reachable and the share [allowed: $acl] permits your IP ($(lan_ip 2>/dev/null || echo unknown))."
         return 1
     fi
+}
+
+# Non-interactive mount (CLI & Web UI): nfs_mount_direct SERVER_IP [REMOTE_SHARE] [MOUNT_POINT] [--fstab|true]
+nfs_mount_direct() {
+    local server_ip="${1:-127.0.0.1}"
+    local remote_share="${2:-/srv/nfs/general}"
+    local mount_point="${3:-/mnt/nfs/general}"
+    local fstab_flag="${4:-false}"
+    local enable_fstab=0
+    [[ "$fstab_flag" == "true" || "$fstab_flag" == "--fstab" ]] && enable_fstab=1
+
+    need_root || return 1
+    nfs_ensure_client || return 1
+
+    info "Verifying NFS server exports at ${server_ip}..."
+    if ! showmount -e "${server_ip}" >/dev/null 2>&1; then
+        warn "showmount could not query ${server_ip}; checking RPC portmapper..."
+        if ! rpcinfo -p "${server_ip}" >/dev/null 2>&1; then
+            warn "rpcinfo could not reach ${server_ip} (attempting NFSv4 direct mount anyway)."
+        fi
+    else
+        showmount -e "${server_ip}" || true
+    fi
+
+    as_root mkdir -p "${mount_point}"
+    if mountpoint -q "${mount_point}"; then
+        warn "${mount_point} is already mounted; remounting..."
+        as_root umount -f -l "${mount_point}" 2>/dev/null || true
+    fi
+
+    info "Mounting ${server_ip}:${remote_share} -> ${mount_point}..."
+    local opts="rw,sync,hard,nosuid,nodev,rsize=8192,wsize=8192,timeo=600"
+    if ! as_root mount -t nfs -o "$opts" "${server_ip}:${remote_share}" "${mount_point}" 2>/dev/null \
+       && ! as_root mount -t nfs -o "$opts,vers=3" "${server_ip}:${remote_share}" "${mount_point}"; then
+        err "Failed to mount ${server_ip}:${remote_share} onto ${mount_point}."
+        return 1
+    fi
+
+    if (( enable_fstab )); then
+        info "Configuring persistent mount in /etc/fstab..."
+        local ts entry
+        ts=$(date +%Y%m%d_%H%M%S)
+        as_root cp /etc/fstab "/etc/fstab.bak_${ts}"
+        entry="${server_ip}:${remote_share}    ${mount_point}    nfs    ${opts},_netdev,nofail    0    0"
+        as_root sed -i "\|[[:space:]]${mount_point}[[:space:]]|d" /etc/fstab 2>/dev/null || true
+        printf '%s\n' "$entry" | as_root tee -a /etc/fstab >/dev/null
+        ok "Added entry to /etc/fstab (backup: /etc/fstab.bak_${ts})."
+    fi
+
+    ok "Mounted ${server_ip}:${remote_share} -> ${mount_point}"
+    df -hT "${mount_point}" || true
+    ls -la "${mount_point}" | head -n 15 || true
 }
 
 nfs_mounts() { awk -v b="$MOUNT_BASE/" 'index($2,b)==1 {print $2}' /proc/mounts; }
@@ -149,14 +216,14 @@ nfs_unmount_all() {
         [[ -n $mp ]] || continue
         found=1; nfs_unmount_one "$mp"
     done < <(nfs_mounts)
-    (( found )) || info "No nfshare mounts active."
+    (( found )) || info "No nfs-share mounts active."
     rmdir "$MOUNT_BASE" 2>/dev/null || true
 }
 
 nfs_unmount_menu() {
     local mounts=() i sel
     mapfile -t mounts < <(nfs_mounts)
-    if (( ${#mounts[@]} == 0 )); then info "No nfshare mounts active."; return 0; fi
+    if (( ${#mounts[@]} == 0 )); then info "No nfs-share mounts active."; return 0; fi
     echo "${BOLD}Mounted shares:${NC}"
     for i in "${!mounts[@]}"; do printf '  %2d) %s\n' $((i+1)) "${mounts[i]}"; done
     echo "   a) unmount all"
