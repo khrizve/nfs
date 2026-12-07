@@ -170,16 +170,4 @@ This launches 3 containers on a dedicated bridge network (`172.28.0.0/16`), auto
 
 ---
 
-## 🧪 Viva Voce / Lab Evaluation Q&A
 
-**Q1: What is the difference between NFSv3 and NFSv4?**
-- *Answer*: NFSv3 is stateless, requires multiple auxiliary daemons (`lockd`, `mountd`, `statd`) across dynamic ports, and relies heavily on RPC/portmapper. NFSv4 is stateful, integrates file locking and mount operations into a single daemon, uses only TCP port 2049, supports strong security (Kerberos), and has built-in pseudo-filesystems.
-
-**Q2: What is "Root Squashing" and why is it crucial for NFS security?**
-- *Answer*: When a client with root privileges (`UID 0`) accesses an NFS share, root squashing maps `UID 0` to the unprivileged user `nobody` (`UID 65534`). Without root squashing (`no_root_squash`), a compromised client could modify system binaries or read protected files on the server with root privileges.
-
-**Q3: What happens if an NFS server crashes when a client mounts with `hard` vs `soft`?**
-- *Answer*: With `hard`, client I/O requests retry indefinitely until the server recovers. Applications freeze until the server is back, but no data is corrupted. With `soft`, after a timeout (`timeo`), the client reports an I/O error to the calling program, which may cause data loss or application crashes.
-
-**Q4: Why is `sync` preferred over `async` in production file systems?**
-- *Answer*: `sync` enforces that the server commits data to physical storage before acknowledging the client's RPC request. If power fails or the server crashes, the client knows exactly what data was saved. `async` replies immediately while data is still in RAM cache, leading to severe file corruption if a crash occurs.
