@@ -137,7 +137,8 @@ remote_browse() {
 
 # ----------------------------------------------------------------- connect ---
 connect_menu() {
-    local choice ip hosts=() sel i
+    local choice ip def_ip hosts=() sel i
+    def_ip=$(lan_ip 2>/dev/null || true)
     echo "${BOLD}Connect to a share${NC}"
     echo "  1) I have a share link (http/https)"
     echo "  2) I know the server's IP (LAN, NFS mount)"
@@ -145,7 +146,9 @@ connect_menu() {
     read -r -p "Choose [1-3]: " choice || return 0
     case "$choice" in
         1) read -r -p "Paste link: " ip; [[ -n $ip ]] && remote_browse "$ip" ;;
-        2) read -r -p "Server IP: " ip; [[ -n $ip ]] && nfs_connect "$ip" ;;
+        2) read -r -p "Server IP${def_ip:+ [$def_ip]}: " ip
+           ip=${ip:-$def_ip}
+           [[ -n $ip ]] && nfs_connect "$ip" ;;
         3) mapfile -t hosts < <(nfs_scan)
            if (( ${#hosts[@]} == 0 )); then info "No NFS servers found."; return 0; fi
            for i in "${!hosts[@]}"; do printf '  %2d) %s\n' $((i+1)) "${hosts[i]}"; done
