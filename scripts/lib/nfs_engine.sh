@@ -94,44 +94,57 @@ nfs_ensure_client() {
     have mount.nfs || { err "mount.nfs still missing."; return 1; }
 }
 
-# Interactive client connect: nfs_connect SERVER_IP
+# Interactive client connect: nfs_connect SERVER_IP[:REMOTE_PATH] [ACL]
 nfs_connect() {
-    local ip=$1 exports=() acls=() line sel path acl mount_ip name mp i
-    nfs_ensure_client || return 1
-    info "Asking $ip for its shared folders..."
-    while IFS=$'\t' read -r path acl; do
-        [[ -n $path ]] || continue
-        exports+=("$path")
-        acls+=("${acl:-*}")
-    done < <(showmount -e "$ip" 2>/dev/null | tail -n +2 | awk '{acl=$NF; $NF=""; sub(/[[:space:]]+$/, ""); print $0 "\t" acl}')
-
-    if (( ${#exports[@]} == 0 )); then
-        warn "Could not list exports (firewall/NFSv4-only server?). You can type the path by hand."
-        read -r -p "Remote folder path (e.g. /home/bob/Docs): " path || return 1
-        [[ -n $path ]] || return 1
-        acl="*"
+    local target=$1 preset_acl=${2:-*} ip preset_path="" exports=() acls=() sel path acl mount_ip name mp i
+    if [[ $target == *:* && $target != \[* ]]; then
+        ip=${target%%:*}
+        preset_path=${target#*:}
     else
-        echo "${BOLD}Shared folders on $ip:${NC}"
-        for i in "${!exports[@]}"; do
-            printf '  %2d) %-42s %s\n' $((i+1)) "${exports[i]}" "${DIM}[allowed: ${acls[i]}]${NC}"
-        done
-        read -r -p "Pick one [1-${#exports[@]}] (q to cancel): " sel || return 1
-        [[ $sel =~ ^[0-9]+$ ]] && (( sel>=1 && sel<=${#exports[@]} )) || { info "Cancelled."; return 1; }
-        path=${exports[sel-1]}
-        acl=${acls[sel-1]}
+        ip=$target
+    fi
+    [[ -n $ip ]] || { err "Server IP required."; return 1; }
+    nfs_ensure_client || return 1
+
+    if [[ -n $preset_path ]]; then
+        path=$preset_path
+        acl=$preset_acl
+    else
+        info "Asking $ip for its shared folders..."
+        while IFS=$'\t' read -r path acl; do
+            [[ -n $path ]] || continue
+            exports+=("$path")
+            acls+=("${acl:-*}")
+        done < <(showmount -e "$ip" 2>/dev/null | tail -n +2 | awk '{acl=$NF; $NF=""; sub(/[[:space:]]+$/, ""); print $0 "\t" acl}')
+
+        if (( ${#exports[@]} == 0 )); then
+            warn "Could not list exports (firewall/NFSv4-only server?). You can type the path by hand."
+            read -r -p "Remote folder path (e.g. /home/bob/Docs): " path || return 1
+            [[ -n $path ]] || return 1
+            acl="*"
+        else
+            echo "${BOLD}Shared folders on $ip:${NC}"
+            for i in "${!exports[@]}"; do
+                printf '  %2d) %-42s %s\n' $((i+1)) "${exports[i]}" "${DIM}[allowed: ${acls[i]}]${NC}"
+            done
+            read -r -p "Pick one [1-${#exports[@]}] (q to cancel): " sel || return 1
+            [[ $sel =~ ^[0-9]+$ ]] && (( sel>=1 && sel<=${#exports[@]} )) || { info "Cancelled."; return 1; }
+            path=${exports[sel-1]}
+            acl=${acls[sel-1]}
+        fi
     fi
 
     mount_ip=$ip
-    if [[ "$acl" == "127.0.0.1" && "$ip" == "$(lan_ip 2>/dev/null)" ]]; then
-        info "Share is restricted to 127.0.0.1 on this machine; mounting via 127.0.0.1..."
+    if [[ "$acl" == 127.* && "$ip" == "$(lan_ip 2>/dev/null)" ]]; then
+        info "Share is restricted to $acl on this machine; mounting via 127.0.0.1..."
         mount_ip="127.0.0.1"
     fi
 
     name=$(basename "$path"); name=${name//[^a-zA-Z0-9._-]/_}
-    mp="$MOUNT_BASE/${ip//[:\/]/_}_${name}"
+    mp="$MOUNT_BASE/${mount_ip//[:\/]/_}_${name}"
     mkdir -p "$mp"
     if mountpoint -q "$mp"; then ok "Already mounted at $mp"; return 0; fi
-    need_root || return 1
+    need_root || { rmdir "$mp" 2>/dev/null || true; return 1; }
     info "Mounting $mount_ip:$path -> $mp"
     local opts="hard,nosuid,nodev,timeo=600"
     if as_root mount -t nfs -o "$opts" "$mount_ip:$path" "$mp" 2>/dev/null \
@@ -143,6 +156,18 @@ nfs_connect() {
         err "Mount failed. Check that the server is reachable and the share [allowed: $acl] permits your IP ($(lan_ip 2>/dev/null || echo unknown))."
         return 1
     fi
+}
+
+# Mount a locally hosted NFS export onto $MOUNT_BASE: nfs_mount_local_share PATH [CLIENTS]
+nfs_mount_local_share() {
+    local path=$1 clients=${2:-*} ip
+    if [[ $clients == 127.* ]]; then
+        ip="127.0.0.1"
+    else
+        ip=$(lan_ip 2>/dev/null)
+        ip=${ip:-127.0.0.1}
+    fi
+    nfs_connect "${ip}:${path}" "$clients"
 }
 
 # Non-interactive mount (CLI & Web UI): nfs_mount_direct SERVER_IP [REMOTE_SHARE] [MOUNT_POINT] [--fstab|true]
@@ -197,13 +222,33 @@ nfs_mount_direct() {
     ls -la "${mount_point}" | head -n 15 || true
 }
 
-nfs_mounts() { awk -v b="$MOUNT_BASE/" 'index($2,b)==1 {print $2}' /proc/mounts; }
+# Managed mounts created by nfs-share (safe for automatic cleanup / unmount --all)
+nfs_mounts() {
+    local raw_mp
+    while IFS= read -r raw_mp; do
+        [[ -n $raw_mp ]] && printf '%b\n' "$raw_mp"
+    done < <(awk -v b="$MOUNT_BASE/" '($3 ~ /^nfs4?$/ || index($2,b)==1) && (index($2,b)==1 || index($2,"/mnt/nfs/")==1) {print $2}' /proc/mounts)
+}
+
+# All active client NFS mounts on this system: prints "mountpoint\tsource"
+nfs_all_mounts() {
+    local raw_src raw_mp
+    while IFS=$'\t' read -r raw_mp raw_src; do
+        [[ -n $raw_mp ]] && printf '%b\t%b\n' "$raw_mp" "$raw_src"
+    done < <(awk -v b="$MOUNT_BASE/" '$3 ~ /^nfs4?$/ || index($2,b)==1 {print $2 "\t" $1}' /proc/mounts)
+}
+
+nfs_mount_count() {
+    local n=0 line
+    while IFS= read -r line; do [[ -n $line ]] && n=$((n+1)); done < <(nfs_all_mounts)
+    echo "$n"
+}
 
 nfs_unmount_one() {
     local mp=$1
     need_root || return 1
     if as_root umount "$mp" 2>/dev/null || as_root umount -l "$mp"; then
-        rmdir "$mp" 2>/dev/null || true
+        [[ $mp == "$MOUNT_BASE/"* ]] && { rmdir "$mp" 2>/dev/null || true; }
         ok "Unmounted $mp"
     else
         err "Could not unmount $mp"
@@ -221,15 +266,57 @@ nfs_unmount_all() {
 }
 
 nfs_unmount_menu() {
-    local mounts=() i sel
-    mapfile -t mounts < <(nfs_mounts)
-    if (( ${#mounts[@]} == 0 )); then info "No nfs-share mounts active."; return 0; fi
-    echo "${BOLD}Mounted shares:${NC}"
-    for i in "${!mounts[@]}"; do printf '  %2d) %s\n' $((i+1)) "${mounts[i]}"; done
+    local mounts=() sources=() mp src i sel
+    while IFS=$'\t' read -r mp src; do
+        [[ -n $mp ]] || continue
+        mounts+=("$mp")
+        sources+=("$src")
+    done < <(nfs_all_mounts)
+
+    if (( ${#mounts[@]} == 0 )); then
+        info "No NFS shares are currently mounted on this PC (client-side)."
+        [[ -t 0 ]] || return 0
+
+        local h_ids=() h_paths=() h_modes=() h_clients=() id
+        for id in $(share_ids); do
+            if share_load "$id" && [[ $S_NFS == 1 ]]; then
+                h_ids+=("$S_ID"); h_paths+=("$S_PATH"); h_modes+=("$S_MODE"); h_clients+=("$S_CLIENTS")
+            fi
+        done
+
+        if (( ${#h_ids[@]} > 0 )); then
+            echo
+            echo "${DIM}Note: Option 1 exports a folder as an NFS server; it is not mounted locally until a client connects.${NC}"
+            echo "${BOLD}Hosted NFS exports active on this PC:${NC}"
+            for i in "${!h_ids[@]}"; do
+                printf '  %2d) %s  %s\n' $((i+1)) "${h_paths[i]}" "${DIM}[${h_ids[i]}, ${h_modes[i]^^}, allowed: ${h_clients[i]}]${NC}"
+            done
+            echo "   c) Connect to another NFS server IP"
+            read -r -p "Mount one locally into $MOUNT_BASE now? [1-${#h_ids[@]}/c, Enter=skip]: " sel || return 0
+            if [[ $sel == [cC] ]]; then
+                connect_menu
+            elif [[ $sel =~ ^[0-9]+$ ]] && (( sel>=1 && sel<=${#h_ids[@]} )); then
+                nfs_mount_local_share "${h_paths[sel-1]}" "${h_clients[sel-1]}"
+            fi
+        else
+            if ask_yn "Connect & mount an NFS share now?" n; then
+                connect_menu
+            fi
+        fi
+        return 0
+    fi
+
+    echo "${BOLD}Mounted NFS shares:${NC}"
+    for i in "${!mounts[@]}"; do
+        printf '  %2d) %s  %s\n' $((i+1)) "${mounts[i]}" "${DIM}<- ${sources[i]}${NC}"
+    done
     echo "   a) unmount all"
     read -r -p "Unmount which? " sel || return 0
-    if [[ $sel == a ]]; then nfs_unmount_all
-    elif [[ $sel =~ ^[0-9]+$ ]] && (( sel>=1 && sel<=${#mounts[@]} )); then nfs_unmount_one "${mounts[sel-1]}"
+    if [[ $sel == a ]]; then
+        for mp in "${mounts[@]}"; do nfs_unmount_one "$mp"; done
+        rmdir "$MOUNT_BASE" 2>/dev/null || true
+    elif [[ $sel =~ ^[0-9]+$ ]] && (( sel>=1 && sel<=${#mounts[@]} )); then
+        nfs_unmount_one "${mounts[sel-1]}"
     fi
 }
 

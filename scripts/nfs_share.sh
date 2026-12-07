@@ -104,7 +104,7 @@ cmd_share() {
     if (( ! nfs && ! lan && ! net )); then
         if (( interactive )); then
             echo; echo "${BOLD}How should people reach it?${NC}"
-            echo "  1) LAN - NFS mount     (Linux PCs on your network; behaves like a local folder)"
+            echo "  1) LAN - NFS export    (share via NFS so Linux PCs can mount it as a folder)"
             echo "  2) LAN - web link      (any device with a browser)"
             echo "  3) Internet - public link via Cloudflare tunnel (free, no account)"
             echo "  4) All of the above"
@@ -127,7 +127,13 @@ cmd_share() {
         (( interactive )) && { ask_yn "Continue?" n || return 1; }
     fi
 
-    share_run "$dir" "$mode" "$nfs" "$lan" "$net" "$clients" "$port"
+    share_run "$dir" "$mode" "$nfs" "$lan" "$net" "$clients" "$port" || return 1
+    if (( interactive && nfs )); then
+        echo
+        if ask_yn "Also mount this NFS share locally on this PC now (into $MOUNT_BASE)?" n; then
+            nfs_mount_local_share "$S_PATH" "$S_CLIENTS"
+        fi
+    fi
 }
 
 # ------------------------------------------------------------------ doctor ---
@@ -180,7 +186,7 @@ menu() {
         echo "${BOLD}${CYAN}=====================================================${NC}"
         echo "${BOLD}${CYAN}   nfs-share $NFS_SHARE_VERSION  -  LAN (NFS/Web) & Internet Sharing${NC}"
         echo "${BOLD}${CYAN}=====================================================${NC}"
-        echo " ${DIM}host: $(hostname)  LAN: $(lan_ip || echo ?)  active shares: $(share_count)${NC}"
+        echo " ${DIM}host: $(hostname)  LAN: $(lan_ip || echo ?)  hosted shares: $(share_count)  mounted: $(nfs_mount_count)${NC}"
         echo
         echo "  ${GREEN}1)${NC} Share a folder (NFS / LAN web / Cloudflare tunnel)"
         echo "  ${GREEN}2)${NC} Active shares (links & details)"
