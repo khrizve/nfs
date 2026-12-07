@@ -20,8 +20,6 @@ Designed specifically for **Operating Systems Lab** curricula.
 
 ```
 NFS/
-├── config/
-│   └── exports.template        # Reference /etc/exports template with detailed option documentation
 ├── dist/
 │   ├── nfs-share_1.0.0_all.deb # Prebuilt Debian/Ubuntu package for nfs-share
 │   └── nfs-share-1.0.0.tar.gz  # Portable nfs-share source & installer archive
